@@ -1,0 +1,22 @@
+# exported weights (~1.4 GB) — regenerate with modelLoader/main.py
+weights
+weights/
+
+# python
+.venv/
+__pycache__/
+
+# build outputs
+cpu/inference/gpt2
+gpu/inference/gpt2
+*.o
+a.out
+
+# editor / os
+.DS_Store
+*.bak
+
+# test artifacts (regenerate: cpu/tests/hf_reference.py)
+cpu/tests/check
+cpu/tests/reference.json
+cpu/server/gpt2-server

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPT-2 playground</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280;
+      --border: #dde1e7; --accent: #2f6fed; --gen: #e8f0ff; --err: #c0392b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161b; --card: #1d2027; --text: #e6e8ec; --muted: #9aa1ad;
+        --border: #2e323b; --accent: #5b8cff; --gen: #22314f; --err: #ff6b5b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font: 15px/1.5 system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    main { max-width: 820px; margin: 0 auto; padding: 32px 20px 60px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+    .status { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.up { background: #2ea043; } .dot.down { background: var(--err); }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px; margin-bottom: 18px;
+    }
+    textarea {
+      width: 100%; min-height: 96px; resize: vertical; padding: 10px 12px;
+      font: inherit; color: inherit; background: var(--bg);
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    .controls {
+      display: grid; grid-template-columns: repeat(4, 1fr) auto;
+      gap: 12px; align-items: end; margin-top: 12px;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input {
+      width: 100%; padding: 7px 9px; font: inherit; color: inherit;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    }
+    button {
+      padding: 8px 18px; font: inherit; font-weight: 600; color: #fff;
+      background: var(--accent); border: 0; border-radius: 6px; cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: progress; }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .result .text { white-space: pre-wrap; word-wrap: break-word; }
+    .result .gen { background: var(--gen); border-radius: 3px; }
+    .meta { color: var(--muted); font-size: 12px; margin-top: 10px; }
+    .error { color: var(--err); }
+    .empty { color: var(--muted); text-align: center; padding: 28px; }
+    @media (max-width: 640px) { .controls { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>GPT-2 playground</h1>
+  <p class="sub">
+    124M-parameter GPT-2, running on your CPU ·
+    <span class="status"><span class="dot" id="dot"></span><span id="status">checking…</span></span>
+  </p>
+
+  <form class="card" id="form">
+    <textarea id="prompt" placeholder="Type a prompt, e.g. Once upon a time" required>Once upon a time</textarea>
+    <div class="controls">
+      <div><label for="tokens">Tokens</label>
+        <input id="tokens" type="number" min="1" max="1024" value="30"></div>
+      <div><label for="temperature">Temperature</label>
+        <input id="temperature" type="number" min="0.05" max="2" step="0.05" value="0.8"></div>
+      <div><label for="topk">Top-k</label>
+        <input id="topk" type="number" min="1" max="50257" value="40"></div>
+      <div><label for="seed">Seed (optional)</label>
+        <input id="seed" type="number" min="0" placeholder="random"></div>
+      <button id="go" type="submit">Generate</button>
+    </div>
+    <div class="hint">Cmd/Ctrl + Enter to generate · roughly 3–6 tokens/sec, so 30 tokens ≈ 5–10 s</div>
+  </form>
+
+  <section id="results">
+    <div class="card empty" id="empty">Results appear here — newest first.</div>
+  </section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const form = $("form"), go = $("go"), results = $("results");
+
+  async function checkHealth() {
+    try {
+      const r = await fetch("/health");
+      const up = r.ok;
+      $("dot").className = "dot " + (up ? "up" : "down");
+      $("status").textContent = up ? "server up" : "server error";
+    } catch {
+      $("dot").className = "dot down";
+      $("status").textContent = "server down";
+    }
+  }
+
+  function addCard(build) {
+    $("empty")?.remove();
+    const card = document.createElement("div");
+    card.className = "card result";
+    build(card);
+    results.prepend(card);
+    return card;
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const prompt = $("prompt").value;
+    if (!prompt.trim()) return;
+
+    const body = {
+      prompt,
+      tokens: Number($("tokens").value),
+      temperature: Number($("temperature").value),
+      top_k: Number($("topk").value),
+    };
+    if ($("seed").value !== "") body.seed = Number($("seed").value);
+
+    go.disabled = true;
+    go.textContent = "Generating…";
+    const started = performance.now();
+    const card = addCard((c) => {
+      c.innerHTML = '<div class="meta">generating…</div>';
+    });
+
+    try {
+      const r = await fetch("/generate", { method: "POST", body: JSON.stringify(body) });
+      const data = await r.json();
+      card.innerHTML = "";
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+
+      // textContent (never innerHTML) for model output
+      const text = document.createElement("div");
+      text.className = "text";
+      const p = document.createElement("span");
+      p.textContent = prompt;
+      const g = document.createElement("span");
+      g.className = "gen";
+      g.textContent = data.text;
+      text.append(p, g);
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent =
+        `${data.generated_tokens} tokens · ${data.seconds.toFixed(1)}s · ` +
+        `${data.tok_per_sec.toFixed(1)} tok/s · temp ${body.temperature} · ` +
+        `top-k ${body.top_k}` + (body.seed !== undefined ? ` · seed ${body.seed}` : "");
+      card.append(text, meta);
+    } catch (err) {
+      card.innerHTML = "";
+      const msg = document.createElement("div");
+      msg.className = "error";
+      msg.textContent = "Error: " + err.message;
+      card.append(msg);
+      checkHealth();
+    } finally {
+      go.disabled = false;
+      go.textContent = "Generate";
+    }
+  });
+
+  $("prompt").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit();
+  });
+
+  checkHealth();
+  setInterval(checkHealth, 10000);
+</script>
+</body>
+</html>
